@@ -9597,7 +9597,7 @@ updateBell();
   const DAYS = {lunedi:'lun', martedi:'mar', mercoledi:'mer', giovedi:'gio', venerdi:'ven'};
   const WEEKEND = ['sabato','domenica'];
   const WAKE = new Set(['assistente','ehi','ciao','allora','senti','scusa','per','favore','ok','okay','agentmap']);
-  const FILL = new Set(['aggiungi','aggiungere','metti','mettere','mettimi','inserisci','inserire','crea','creare','scrivi','scrivere','fai','fammi','segna','segnare','registra','registrare','pianifica','programma','una','un','uno','la','il','lo','le','gli','i','l','di','del','dello','della','dei','delle','dal','dalla','da','a','al','allo','alla','ai','per','su','cliente','nuova','nuovo','ho','sono','hai','nota','note','appunto','promemoria','visita','visitato','visitata','chiamato','chiamata','telefonato','ricordami','ricorda','ricordare','passato','passata','annota','annotare','sul','nel','nella','in','con','giro','mio','miei','fatto','fatta','che']);
+  const FILL = new Set(['aggiungi','aggiungere','metti','mettere','mettimi','inserisci','inserire','crea','creare','scrivi','scrivere','fai','fammi','segna','segnare','registra','registrare','pianifica','programma','una','un','uno','la','il','lo','le','gli','i','l','di','del','dello','della','dei','delle','dal','dalla','da','a','al','allo','alla','ai','per','su','cliente','nuova','nuovo','ho','sono','hai','nota','note','appunto','promemoria','visita','visitato','visitata','chiamato','chiamata','telefonato','ricordami','ricorda','ricordare','passato','passata','annota','annotare','sul','nel','nella','in','con','giro','mio','miei','fatto','fatta','che','pro','memoria','reminder','aggiungimi','visito','chiamo','telefonata','annotazione','mettilo','segnalo','segnami','cliente','clienti']);
   const STOP = new Set(['lunedi','martedi','mercoledi','giovedi','venerdi','sabato','domenica','oggi','domani','dopodomani','giro','alle','ore','settimana','prossimo','prossima','questa']);
   const TEXT_LEAD = new Set(['che','dice','testo','scrivi','scrive']);
 
@@ -9613,11 +9613,41 @@ updateBell();
   function reset(){ state = 'idle'; pending = null; card(''); }
 
   // ---- interpretazione ----
+  // numeri detti a parole -> cifre, sia nel parlato sia nei nomi dei clienti (EDIL 83, SPAZIO 7, TRE EMME)
+  const NUMMAP = new Map(), TENSMAP = new Map(), UNITMAP = new Map();
+  (function(){
+    const U = {uno:1, due:2, tre:3, quattro:4, cinque:5, sei:6, sette:7, otto:8, nove:9};
+    const T = {venti:20, trenta:30, quaranta:40, cinquanta:50, sessanta:60, settanta:70, ottanta:80, novanta:90};
+    const E = {dieci:10, undici:11, dodici:12, tredici:13, quattordici:14, quindici:15, sedici:16, diciassette:17, diciotto:18, diciannove:19};
+    Object.keys(U).forEach(k => { NUMMAP.set(k, U[k]); UNITMAP.set(k, U[k]); });
+    Object.keys(E).forEach(k => NUMMAP.set(k, E[k]));
+    Object.keys(T).forEach(t => {
+      NUMMAP.set(t, T[t]); TENSMAP.set(t, T[t]);
+      Object.keys(U).forEach(u => {
+        NUMMAP.set(t + u, T[t] + U[u]);
+        if(u === 'uno' || u === 'otto') NUMMAP.set(t.slice(0, -1) + u, T[t] + U[u]);
+      });
+    });
+    const H = {cento:100, duecento:200, trecento:300, quattrocento:400, cinquecento:500, seicento:600, settecento:700, ottocento:800, novecento:900};
+    const base = Array.from(NUMMAP.entries());
+    Object.keys(H).forEach(h => { NUMMAP.set(h, H[h]); base.forEach(e => NUMMAP.set(h + e[0], H[h] + e[1])); });
+    NUMMAP.set('mille', 1000); NUMMAP.set('duemila', 2000);
+  })();
+  function numberize(objs){
+    const out = [];
+    for(let i = 0; i < objs.length; i++){
+      const o = objs[i], nx = objs[i + 1];
+      if(TENSMAP.has(o.n) && nx && UNITMAP.has(nx.n)){ out.push({r: o.r + ' ' + nx.r, n: String(TENSMAP.get(o.n) + UNITMAP.get(nx.n))}); i++; continue; }
+      if(NUMMAP.has(o.n)) out.push({r: o.r, n: String(NUMMAP.get(o.n))}); else out.push(o);
+    }
+    return out;
+  }
   function tokens(raw){
     const out = [];
     String(raw || '').trim().split(/\s+/).forEach(r => { const n = norm(r); if(n) out.push({r, n}); });
-    return out;
+    return numberize(out);
   }
+
   // ---- riconoscimento dei nomi: tollera errori del microfono (ook -> ok), "&" (T & T -> "t e t"), nomi detti lettera per lettera ----
   const LETTER = {ti:'t', bi:'b', ci:'c', di:'d', pi:'p', vu:'v', zeta:'z', emme:'m', enne:'n', elle:'l', erre:'r', esse:'s', effe:'f', acca:'h', gi:'g', cappa:'k', ics:'x', ipsilon:'y', doppiavu:'w'};
   function phon(x){
@@ -9640,7 +9670,7 @@ updateBell();
     if(a === b) return true;
     const L = Math.min(a.length, b.length);
     if(L < 5) return false;
-    return lev(a, b) <= (Math.max(a.length, b.length) >= 9 ? 2 : 1);
+    return lev(a, b) <= Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.3));
   }
   function tokMatch(a, b){
     const pa = phon(a), pb = phon(b);
@@ -9655,7 +9685,7 @@ updateBell();
     const nome = String(c.nome || '');
     let ni = _nameCache.get(nome);
     if(!ni){
-      const toks = nome.toLowerCase().replace(/&/g, ' e ').split(/[^a-z0-9\u00e0-\u00ff]+/i).map(norm).filter(Boolean);
+      const toks = numberize(nome.toLowerCase().replace(/&/g, ' e ').split(/[^a-z0-9\u00e0-\u00ff]+/i).map(norm).filter(Boolean).map(n => ({r: n, n}))).map(o => o.n);
       const noE = toks.filter(x => x !== 'e');
       ni = {toks, keys: Array.from(new Set([phon(toks.join('')), phon(noE.join(''))].filter(Boolean)))};
       _nameCache.set(nome, ni);
@@ -9667,21 +9697,56 @@ updateBell();
     const mk = arr => [phon(arr.join('')), phon(arr.filter(x => x !== 'e' && x !== 'and').join(''))];
     return Array.from(new Set(mk(ws).concat(mk(mapped)).filter(Boolean)));
   }
-  function findClients(words){
-    const n = Math.min(8, words.length);
-    for(let k = n; k >= 1; k--){
+  const ALIAS_KEY = 'agentmapVoiceAlias';
+  function aliasMap(){ try { return JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch(_){ return {}; } }
+  function learn(key, id){
+    if(!key || !id) return;
+    const m = aliasMap(); m[key] = id;
+    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(m)); } catch(_){}
+  }
+  const ratio = (a, b) => { const L = Math.max(a.length, b.length); return L ? lev(a, b) / L : 1; };
+  function findClients(words, fuzzy){
+    const al = aliasMap();
+    if(!fuzzy){
+      const n = Math.min(8, words.length);
+      for(let k = n; k >= 1; k--){
+        const ws = words.slice(0, k);
+        const sk = spokenKeys(ws);
+        const aid = sk.map(x => al[x]).find(Boolean);
+        const ac = aid && clienti.find(c => c.id === aid);
+        if(ac) return {k, matches: [ac], heardKey: sk[0]};
+        const full = [], part = [];
+        clienti.forEach(c => {
+          const ni = nameInfo(c);
+          if(sk.some(v => ni.keys.some(nk => keyEq(v, nk)))) full.push(c);
+          else if(ni.toks.length && ws.join('').length >= 3 && ws.every(w => ni.toks.some(x => tokMatch(w, x)))) part.push(c);
+        });
+        if(full.length){
+          const exact = full.filter(c => sk.some(v => nameInfo(c).keys.includes(v)));
+          return {k, matches: exact.length ? exact : full, heardKey: sk[0]};
+        }
+        if(part.length) return {k, matches: part, heardKey: sk[0]};
+      }
+      return {k: 0, matches: []};
+    }
+    // nomi simili (il microfono ha scritto qualcosa di diverso): i piu' vicini, da far scegliere
+    let best = null;
+    for(let k = Math.min(4, words.length); k >= 1; k--){
       const ws = words.slice(0, k);
       const sk = spokenKeys(ws);
-      const full = [], part = [];
-      clienti.forEach(c => {
+      const sc = clienti.map(c => {
         const ni = nameInfo(c);
-        if(sk.some(v => ni.keys.some(nk => keyEq(v, nk)))) full.push(c);
-        else if(ni.toks.length && ws.every(w => ni.toks.some(x => tokMatch(w, x)))) part.push(c);
-      });
-      if(full.length) return {k, matches: full};
-      if(part.length) return {k, matches: part};
+        let r = 1;
+        sk.forEach(v => ni.keys.forEach(nk => { r = Math.min(r, ratio(v, nk)); }));
+        if(k === 1) ni.toks.forEach(t => { if(t.length >= 3) sk.forEach(v => { r = Math.min(r, ratio(v, phon(t)) + 0.05); }); });
+        return {c, r};
+      }).sort((a, b) => a.r - b.r);
+      const top = sc[0];
+      if(top && top.r <= 0.45 && (!best || top.r < best.r - 1e-9)){
+        best = {k, r: top.r, list: sc.filter(x => x.r <= top.r + 0.1 && x.r <= 0.45).slice(0, 5).map(x => x.c), heardKey: sk[0]};
+      }
     }
-    return {k: 0, matches: []};
+    return best ? {k: best.k, matches: best.list, fuzzy: true, r: best.r, heardKey: best.heardKey} : {k: 0, matches: []};
   }
   function dayFromWords(w){
     for(const x of w){
@@ -9759,38 +9824,67 @@ updateBell();
     const p = iso.split('-').map(Number);
     return new Date(p[0], p[1] - 1, p[2]).toLocaleDateString('it-IT', {weekday: 'long', day: 'numeric', month: 'long'});
   }
+  const KW_NOTA = ['nota','note','appunto','annota','annotare','annotazione'];
+  const KW_PROM = ['promemoria','memoria','ricordami','ricorda','ricordare','reminder'];
+  const KW_CALL = ['chiamato','chiamata','telefonato','telefonata','chiamo'];
+  const KW_VIS = ['visitato','visitata','passato','passata','visito'];
+  const GIRO_VERBS = ['metti','mettere','mettimi','aggiungi','aggiungere','inserisci','inserire','pianifica','programma','segna','visita','giro'];
+  const LEADX = new Set(['che','dice','testo','scrivi','scrive','una','un','questa','nuova','nuovo','seguente']);
   function parse(raw){
     let toks = tokens(raw);
     while(toks.length && WAKE.has(toks[0].n) && toks.length > 2) toks.shift();
     if(!toks.length) return {error: 'Non ho sentito nulla.'};
     const w = toks.map(t => t.n);
-    const head = w.slice(0, 6);
-    const hasH = (...a) => a.some(x => head.includes(x));
     const day = dayFromWords(w);
-    let intent = null;
-    if(hasH('nota','note','appunto','annota','annotare')) intent = 'nota';
-    else if(hasH('promemoria','ricordami','ricorda','ricordare')) intent = 'promemoria';
-    else if(hasH('chiamato','chiamata','telefonato')) intent = 'chiamata';
-    else if(hasH('visitato','visitata','passato','passata')) intent = 'visita';
-    else if((day || w.includes('giro')) && hasH('metti','mettere','mettimi','aggiungi','aggiungere','inserisci','inserire','pianifica','programma','segna','visita','giro')) intent = 'giro';
-    else if(hasH('visita')) intent = 'visita';
-    if(!intent) return {error: 'Non ho capito il comando. Prova: "nota per Rossi: ...", "promemoria per Rossi: ...", "visita Rossi", "chiamato Rossi" o "metti Rossi nel giro di martedì".'};
-    let i = 0;
-    while(i < toks.length && FILL.has(w[i])) i++;
-    let j = toks.length;
-    if(intent !== 'nota' && intent !== 'promemoria'){
-      for(let x = i; x < toks.length; x++){ if(STOP.has(w[x])){ j = x; break; } }
+    const firstIdx = list => { for(let x = 0; x < w.length; x++) if(list.includes(w[x])) return x; return -1; };
+    // il comando puo' stare prima o dopo il nome ("nota per Rossi: ..." / "per il cliente Rossi aggiungi una nota ...")
+    const cands = [];
+    const kn = firstIdx(KW_NOTA);   if(kn >= 0) cands.push({intent: 'nota', ki: kn, pr: 0});
+    const kp = firstIdx(KW_PROM);   if(kp >= 0) cands.push({intent: 'promemoria', ki: kp, pr: 1});
+    const kc = firstIdx(KW_CALL);   if(kc >= 0) cands.push({intent: 'chiamata', ki: kc, pr: 2});
+    const kv = firstIdx(KW_VIS);    if(kv >= 0) cands.push({intent: 'visita', ki: kv, pr: 3});
+    const gv = firstIdx(GIRO_VERBS);
+    if((day || w.includes('giro')) && gv >= 0 && kn < 0 && kp < 0 && kc < 0 && kv < 0) cands.push({intent: 'giro', ki: gv, pr: 4});
+    const kvp = firstIdx(['visita']); if(kvp >= 0) cands.push({intent: 'visita', ki: kvp, pr: 5});
+    if(!cands.length) return {error: 'Non ho capito il comando. Prova: "nota per Rossi: ...", "promemoria per Rossi: ...", "visita Rossi", "chiamato Rossi" o "metti Rossi nel giro di martedì".'};
+    cands.sort((x, y) => x.ki - y.ki || x.pr - y.pr);
+    const intent = cands[0].intent, ki = cands[0].ki;
+    const withText = intent === 'nota' || intent === 'promemoria';
+
+    let cs = 0;
+    while(cs < toks.length && FILL.has(w[cs])) cs++;
+    let ce = toks.length, textFrom = null;
+    if(cs < ki){                                   // nome prima del comando
+      ce = ki; while(ce > cs && FILL.has(w[ce - 1])) ce--;
+      if(ce > cs) textFrom = ki + 1; else ce = toks.length;
+    }
+    if(!withText || textFrom !== null){
+      for(let x = cs; x < ce; x++){ if(STOP.has(w[x])){ ce = x; break; } }
     }
     let found = {k: 0, matches: []};
-    for(let st = i; st >= Math.max(0, i - 2) && !found.matches.length; st--){
-      const f = findClients(w.slice(st, j));
-      if(f.matches.length){ found = f; i = st; }
+    for(let st = cs; st >= Math.max(0, cs - 2) && !found.matches.length; st--){
+      const f = findClients(w.slice(st, ce), false);
+      if(f.matches.length){ found = f; cs = st; }
     }
-    if(!found.matches.length) return {error: 'Non trovo il cliente' + (i < toks.length ? ' "' + toks.slice(i, Math.min(toks.length, i + 3)).map(t => t.r).join(' ') + '"' : '') + '. Prova a dire il nome come sta in elenco.'};
-    const out = {intent, matches: found.matches};
-    if(intent === 'nota' || intent === 'promemoria'){
-      let rest = toks.slice(i + found.k);
-      while(rest.length && TEXT_LEAD.has(rest[0].n)) rest.shift();
+    if(!found.matches.length){
+      let bestF = null, bestSt = cs;
+      for(let st = cs; st >= Math.max(0, cs - 2); st--){
+        const f = findClients(w.slice(st, ce), true);
+        if(f.matches.length && (!bestF || f.r < bestF.r - 1e-9)){ bestF = f; bestSt = st; }
+      }
+      if(bestF){ found = bestF; cs = bestSt; }
+    }
+    if(!found.matches.length){
+      const hw = withText ? w.slice(cs, cs + 1) : w.slice(cs, ce);
+      const dayInfo = intent === 'giro' ? (day && !day.weekend ? {day: day.key, time: parseTime(w)} : {}) : {};
+      return Object.assign({error: 'Non trovo il cliente' + (cs < toks.length ? ' "' + toks.slice(cs, Math.min(toks.length, cs + 3)).map(t => t.r).join(' ') + '"' : '') + '.', notFound: true, intent,
+        heard: toks.slice(cs, cs + hw.length).map(t => t.r).join(' '), heardKey: hw.length ? spokenKeys(hw)[0] : ''}, dayInfo);
+    }
+    const out = {intent, matches: found.matches, fuzzy: !!found.fuzzy, heardKey: found.heardKey, heard: toks.slice(cs, cs + found.k).map(t => t.r).join(' ')};
+    if(withText){
+      let rest = toks.slice(textFrom !== null ? textFrom : cs + found.k);
+      const lead = textFrom !== null ? LEADX : TEXT_LEAD;
+      while(rest.length && lead.has(rest[0].n)) rest.shift();
       if(intent === 'promemoria'){
         // scadenza all'inizio ("per giovedi richiamare") oppure alla fine ("richiamare entro il 15 dicembre")
         let md = matchDate(rest, 0);
@@ -9801,14 +9895,14 @@ updateBell();
             if(m2 && t + m2.len === rest.length){ out.due = m2.iso; rest = rest.slice(0, t); break; }
           }
         }
-        while(rest.length && TEXT_LEAD.has(rest[0].n)) rest.shift();
+        while(rest.length && lead.has(rest[0].n)) rest.shift();
       }
       let text = rest.map(t => t.r).join(' ').replace(/^[:,;\-\s]+/, '').trim();
-      if(!text) return {needText: true, intent, matches: found.matches, due: out.due, error: 'Cosa devo scrivere?'};
+      if(!text) return {needText: true, intent, matches: found.matches, due: out.due, fuzzy: out.fuzzy, heardKey: out.heardKey, heard: out.heard, error: 'Cosa devo scrivere?'};
       out.text = text.charAt(0).toUpperCase() + text.slice(1);
     }
     if(intent === 'giro'){
-      if(!day) return {error: 'In che giorno lo metto? Di’ lunedì, martedì, ... oppure domani.'};
+      if(!day) return {error: 'In che giorno lo metto? Di\u2019 lunedì, martedì, ... oppure domani.'};
       if(day.weekend) return {error: 'Sabato e domenica non ci sono nei giri: scegli un giorno da lunedì a venerdì.'};
       out.day = day.key; out.time = parseTime(w);
     }
@@ -9818,6 +9912,9 @@ updateBell();
   // ---- esecuzione ----
   const DAYNAME = {lun:'Lunedì', mar:'Martedì', mer:'Mercoledì', gio:'Giovedì', ven:'Venerdì'};
   function describe(a){
+    return describeBase(a) + (a.learn && a.heard ? ' <small style="opacity:.7">(ho capito &laquo;' + esc(a.heard) + '&raquo;)</small>' : '');
+  }
+  function describeBase(a){
     const n = '<b>' + esc(a.client.nome) + '</b>';
     switch(a.intent){
       case 'nota': return 'Nota per ' + n + ': &laquo;' + esc(a.text) + '&raquo;';
@@ -9836,6 +9933,7 @@ updateBell();
   }
   function execute(a){
     const c = a.client, v = getV(c.id);
+    if(a.learn && a.heardKey){ learn(a.heardKey, c.id); log.push('Ricorderò che \u00ab' + a.heard + '\u00bb è ' + c.nome); renderLog(); }
     let msg = '';
     if(a.intent === 'nota'){
       v.notes.push({date: new Date().toISOString(), text: a.text});
@@ -9870,13 +9968,41 @@ updateBell();
   }
   function askText(r){
     pending = r; state = 'text';
-    status('Cosa scrivo nel ' + (r.intent === 'nota' ? 'nota' : 'promemoria') + ' per ' + r.client.nome + (r.due ? ' (scadenza ' + dueLabel(r.due) + ')' : '') + '? Parla pure, ti ascolto.');
+    status('Cosa scrivo ' + (r.intent === 'nota' ? 'nella nota' : 'nel promemoria') + ' per ' + r.client.nome + (r.due ? ' (scadenza ' + dueLabel(r.due) + ')' : '') + '? Parla pure, ti ascolto.');
     card('<div class="va-btns"><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
   }
+  function choose(r, c){ afterClient(Object.assign({}, r, {client: c, learn: !!r.fuzzy})); }
   function afterClient(r){ if(r.needText && !r.text) askText(r); else askConfirm(r); }
+  function findCandidates(q){
+    const qn = norm(q);
+    const hk = pending && pending.heardKey ? pending.heardKey : '';
+    const base = clienti.map(c => ({c, k: nameInfo(c).keys}));
+    let list;
+    if(qn){
+      list = base.filter(x => norm(x.c.nome).includes(qn) || x.k.some(k => k.includes(phon(qn)))).map(x => x.c);
+      if(!list.length){
+        list = base.map(x => ({c: x.c, r: Math.min(1, ...x.k.map(k => ratio(phon(qn), k)))})).sort((a, b) => a.r - b.r).slice(0, 8).map(x => x.c);
+      }
+    } else if(hk){
+      list = base.map(x => ({c: x.c, r: Math.min(1, ...x.k.map(k => ratio(hk, k)))})).sort((a, b) => a.r - b.r).map(x => x.c);
+    } else list = clienti.slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+    return list.slice(0, 8);
+  }
+  function renderFind(){
+    const el = $('va-find-list'); if(!el) return;
+    const q = ($('va-find') || {}).value || '';
+    el.innerHTML = findCandidates(q).map(c => '<button class="va-btn" type="button" data-va="pickc" data-id="' + esc(c.id) + '">' + esc(c.nome) + (c.zona ? ' <small>(' + esc(c.zona) + ')</small>' : '') + '</button>').join('') || '<div class="va-txt">Nessun cliente.</div>';
+  }
+  function askFind(r, q){
+    pending = r; state = 'find';
+    status('Non trovo il cliente' + (r.heard ? ' «' + r.heard + '»' : '') + '. Scegli quello giusto: la prossima volta lo riconosco.', true);
+    card('<input type="text" id="va-find" placeholder="Cerca il cliente..." autocomplete="off" style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-family:\'Nunito\',sans-serif;font-size:0.82rem;color:var(--text)"><div class="va-btns" id="va-find-list"></div><div class="va-btns"><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
+    const fi = $('va-find'); if(fi) fi.value = q || '';
+    renderFind();
+  }
   function askPick(res){
     state = 'pick'; pending = res;
-    status('Quale cliente?');
+    status(res.fuzzy ? 'Non sono sicuro del cliente. Quale intendevi?' : 'Quale cliente?');
     card('<div class="va-txt">Ho trovato più clienti:</div><div class="va-btns">' + res.matches.slice(0, 8).map((c, i) => '<button class="va-btn" type="button" data-va="pick" data-i="' + i + '">' + esc(c.nome) + (c.zona ? ' <small>(' + esc(c.zona) + ')</small>' : '') + '</button>').join('') + '<button class="va-btn" type="button" data-va="no">Annulla</button></div>');
   }
 
@@ -9898,25 +10024,34 @@ updateBell();
       const t = tk.map(x => x.r).join(' ').trim();
       if(t){ askConfirm(Object.assign({}, pending, {text: t.charAt(0).toUpperCase() + t.slice(1), needText: false})); return; }
     }
+    if(state === 'find' && pending){
+      if(NO.test(yn)){ status('Annullato.'); reset(); return; }
+      const fi = $('va-find'); if(fi){ fi.value = text; renderFind(); }
+      return;
+    }
     if(state === 'pick' && pending){
       if(NO.test(yn)){ status('Annullato.'); reset(); return; }
       const sel = pending.matches.filter(c => norm(c.nome).includes(yn) || (c.zona && yn === norm(c.zona)));
-      if(sel.length === 1){ afterClient(Object.assign({}, pending, {client: sel[0]})); return; }
+      if(sel.length === 1){ choose(pending, sel[0]); return; }
     }
     reset();
     const r = parse(text);
-    if(r.error && !r.needText){ status(r.error, true); return; }
-    if(r.matches.length === 1){ r.client = r.matches[0]; afterClient(r); }
+    if(r.error && !r.needText){
+      if(r.notFound && (r.intent !== 'giro' || r.day)){ askFind(r, ''); return; }
+      status(r.error, true); return;
+    }
+    if(r.matches.length === 1){ r.client = r.matches[0]; r.learn = !!r.fuzzy; afterClient(r); }
     else askPick(r);
   }
 
   // ---- riconoscimento vocale: resta acceso finche' non lo spegni, e aspetta le pause prima di interpretare ----
-  let micOn = false, buf = '', lastInterim = '', timer = null, restarts = 0;
+  let micOn = false, chunks = [], lastInterim = '', timer = null, restarts = 0;
   function setListening(on){
     listening = on;
     $('va-fab').classList.toggle('listening', on);
     $('va-mic').classList.toggle('listening', on);
   }
+  const bufText = () => chunks.map(c => c.t).join(' ').trim();
   function delayFor(txt){
     if(state === 'confirm' || state === 'pick') return 700;
     if(state === 'text') return 2200;
@@ -9927,14 +10062,21 @@ updateBell();
   }
   function flush(){
     timer = null;
-    const t = (buf + ' ' + lastInterim).trim();
-    buf = ''; lastInterim = '';
-    if(t) handle(t, true);
+    let text = (bufText() + ' ' + lastInterim).trim();
+    const last = chunks[chunks.length - 1];
+    if(last && last.alts && last.alts.length > 1 && !lastInterim && state === 'idle'){
+      const head = chunks.slice(0, -1).map(c => c.t).join(' ');
+      const q = tx => { const r = parse(tx); return r.error && !r.needText ? 0 : (r.fuzzy ? 1 : 2); };
+      let bq = q(text);
+      last.alts.slice(1).forEach(alt => { const tx = (head + ' ' + alt).trim(); const x = q(tx); if(x > bq){ bq = x; text = tx; } });
+    }
+    chunks = []; lastInterim = '';
+    if(text) handle(text, true);
   }
-  function onSpeech(fin, inter){
-    if(fin) buf = (buf + ' ' + fin).trim();
+  function onSpeech(fin, inter, alts){
+    if(fin) chunks.push({t: fin, alts: alts || []});
     lastInterim = inter || '';
-    const shown = (buf + ' ' + lastInterim).trim();
+    const shown = (bufText() + ' ' + lastInterim).trim();
     heard(shown);
     clearTimeout(timer);
     if(shown) timer = setTimeout(flush, delayFor(shown));
@@ -9949,16 +10091,17 @@ updateBell();
     if(!micOn || listening) return;
     try {
       rec = new SR();
-      rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+      rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 3;
       rec.onstart = () => setListening(true);
       rec.onresult = e => {
         restarts = 0;
-        let fin = '', inter = '';
+        let fin = '', inter = '', alts = [];
         for(let i = e.resultIndex; i < e.results.length; i++){
-          const tr = e.results[i][0].transcript;
-          if(e.results[i].isFinal) fin += ' ' + tr; else inter += ' ' + tr;
+          const res = e.results[i], tr = res[0].transcript;
+          if(res.isFinal){ fin += ' ' + tr; alts = []; for(let a = 0; a < res.length; a++) alts.push(res[a].transcript.trim()); }
+          else inter += ' ' + tr;
         }
-        onSpeech(fin.trim(), inter.trim());
+        onSpeech(fin.trim(), inter.trim(), alts);
       };
       rec.onerror = e => {
         const fatal = {'not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'service-not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'audio-capture': 'Non trovo nessun microfono.', 'network': 'Serve la connessione a internet per il riconoscimento vocale.'};
@@ -9973,7 +10116,7 @@ updateBell();
     } catch(err){ micOn = false; setListening(false); status('Non riesco ad avviare il microfono: ' + err.message, true); }
   }
   function stopListen(){
-    micOn = false; clearTimeout(timer); timer = null; buf = ''; lastInterim = '';
+    micOn = false; clearTimeout(timer); timer = null; chunks = []; lastInterim = '';
     try { if(rec) rec.abort(); } catch(_){}
     setListening(false);
   }
@@ -9990,13 +10133,18 @@ updateBell();
   $('va-close').addEventListener('click', closePanel);
   $('va-mic').addEventListener('click', micToggle);
   $('va-send').addEventListener('click', () => { const i = $('va-text'); const t = i.value; i.value = ''; handle(t, false); });
+  $('va-card').addEventListener('input', e => { if(e.target && e.target.id === 'va-find') renderFind(); });
   $('va-text').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); $('va-send').click(); } });
   $('va-card').addEventListener('click', e => {
     const b = e.target.closest('button[data-va]'); if(!b) return;
     const k = b.dataset.va;
     if(k === 'ok' && pending){ execute(pending); }
     else if(k === 'no'){ status('Annullato.'); reset(); }
-    else if(k === 'pick' && pending){ const c = pending.matches[parseInt(b.dataset.i, 10)]; afterClient(Object.assign({}, pending, {client: c})); }
+    else if(k === 'pickc' && pending){
+      const c = clienti.find(x => x.id === b.dataset.id);
+      if(c){ const withText = pending.intent === 'nota' || pending.intent === 'promemoria'; afterClient(Object.assign({}, pending, {client: c, matches: [c], learn: true, needText: withText, notFound: false, error: undefined})); }
+    }
+    else if(k === 'pick' && pending){ const c = pending.matches[parseInt(b.dataset.i, 10)]; choose(pending, c); }
   });
   document.addEventListener('keydown', e => { if(e.key === 'Escape' && $('va-panel').classList.contains('open')) closePanel(); });
   try { $('va-auto').checked = localStorage.getItem('agentmapVoiceAuto') === '1'; } catch(_){}
