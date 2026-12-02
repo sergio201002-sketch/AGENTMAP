@@ -9537,6 +9537,7 @@ updateBell();
 .va-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .va-status { font-size: 0.8rem; color: var(--text-muted); min-height: 1.2em; }
 .va-status.err { color: var(--red); }
+.va-dbg { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; color: var(--text-light); min-height: 1em; word-break: break-word; }
 .va-heard { font-size: 0.86rem; font-weight: 700; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; display: none; word-break: break-word; }
 .va-card { border: 1.5px solid var(--accent); border-radius: 10px; padding: 9px 10px; font-size: 0.85rem; display: none; flex-direction: column; gap: 8px; }
 .va-card .va-txt { word-break: break-word; }
@@ -9561,6 +9562,7 @@ updateBell();
   <div class="va-head"><b>Assistente vocale</b><button class="va-x" type="button" id="va-close" aria-label="Chiudi">&times;</button></div>
   <div class="va-body">
     <div class="va-status" id="va-status">Premi il microfono e parla, oppure scrivi qui sotto.</div>
+    <div class="va-dbg" id="va-dbg"></div>
     <div class="va-heard" id="va-heard"></div>
     <div class="va-card" id="va-card"></div>
     <div class="va-row">
@@ -9606,6 +9608,7 @@ updateBell();
   let rec = null, listening = false, wantConfirmVoice = false;
   const log = [];
 
+  const dbg = t => { const el = $('va-dbg'); if(el) el.textContent = t || ''; };
   const status = (msg, err) => { const el = $('va-status'); el.textContent = msg; el.className = 'va-status' + (err ? ' err' : ''); };
   const heard = t => { const el = $('va-heard'); el.style.display = t ? 'block' : 'none'; el.textContent = t || ''; };
   const card = html => { const el = $('va-card'); el.style.display = html ? 'flex' : 'none'; el.innerHTML = html || ''; };
@@ -10045,7 +10048,7 @@ updateBell();
   }
 
   // ---- riconoscimento vocale: resta acceso finche' non lo spegni, e aspetta le pause prima di interpretare ----
-  let micOn = false, chunks = [], lastInterim = '', timer = null, restarts = 0;
+  let micOn = false, chunks = [], lastInterim = '', timer = null, restarts = 0, gotAudio = false, audioTimer = null;
   function setListening(on){
     listening = on;
     $('va-fab').classList.toggle('listening', on);
@@ -10083,8 +10086,12 @@ updateBell();
   }
   function startListen(){
     if(!SR){ status('Il riconoscimento vocale non è disponibile in questo browser: scrivi il comando qui sotto (meglio Chrome o Edge).', true); return; }
-    micOn = true; restarts = 0;
+    micOn = true; restarts = 0; gotAudio = false;
     if(state === 'idle') status('Ti ascolto…');
+    dbg('Avvio il microfono…');
+    try { if(navigator.brave && navigator.brave.isBrave) navigator.brave.isBrave().then(b => { if(b) status('Brave blocca il riconoscimento vocale: apri il sito con Chrome o Edge.', true); }); } catch(_){}
+    clearTimeout(audioTimer);
+    audioTimer = setTimeout(() => { if(micOn && !gotAudio) status('Non arriva audio dal microfono. Controlla il permesso del microfono (icona a sinistra dell\u2019indirizzo) e che in Windows sia scelto il microfono giusto.', true); }, 7000);
     beginRec();
   }
   function beginRec(){
@@ -10092,23 +10099,29 @@ updateBell();
     try {
       rec = new SR();
       rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 3;
-      rec.onstart = () => setListening(true);
+      rec.onstart = () => { setListening(true); dbg('Microfono acceso: parla pure.'); };
+      rec.onaudiostart = () => { gotAudio = true; dbg('Il browser sente il microfono.'); };
+      rec.onspeechstart = () => { gotAudio = true; dbg('Ti sento parlare…'); };
+      rec.onnomatch = () => dbg('Ho sentito dei suoni ma non delle parole: parla più vicino al microfono.');
       rec.onresult = e => {
-        restarts = 0;
+        restarts = 0; gotAudio = true;
         let fin = '', inter = '', alts = [];
         for(let i = e.resultIndex; i < e.results.length; i++){
           const res = e.results[i], tr = res[0].transcript;
           if(res.isFinal){ fin += ' ' + tr; alts = []; for(let a = 0; a < res.length; a++) alts.push(res[a].transcript.trim()); }
           else inter += ' ' + tr;
         }
+        dbg('Ricevuto dal microfono: \u201c' + (fin + ' ' + inter).trim() + '\u201d');
         onSpeech(fin.trim(), inter.trim(), alts);
       };
       rec.onerror = e => {
         const fatal = {'not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'service-not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'audio-capture': 'Non trovo nessun microfono.', 'network': 'Serve la connessione a internet per il riconoscimento vocale.'};
+        dbg('Errore del microfono: ' + e.error + (e.message ? ' (' + e.message + ')' : ''));
         if(fatal[e.error]){ micOn = false; status(fatal[e.error], true); }
       };
       rec.onend = () => {
         listening = false;
+        dbg('Microfono fermato dal browser' + (micOn ? ', lo riaccendo…' : '.'));
         if(micOn && $('va-panel').classList.contains('open') && restarts < 40){ restarts++; setTimeout(beginRec, 200); }
         else { micOn = false; setListening(false); }
       };
@@ -10116,7 +10129,7 @@ updateBell();
     } catch(err){ micOn = false; setListening(false); status('Non riesco ad avviare il microfono: ' + err.message, true); }
   }
   function stopListen(){
-    micOn = false; clearTimeout(timer); timer = null; chunks = []; lastInterim = '';
+    micOn = false; clearTimeout(timer); clearTimeout(audioTimer); timer = null; chunks = []; lastInterim = '';
     try { if(rec) rec.abort(); } catch(_){}
     setListening(false);
   }
