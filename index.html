@@ -9582,6 +9582,7 @@ updateBell();
         <li><b>Nel giro</b>: &ldquo;metti Rossi nel giro di martedì&rdquo; (anche &ldquo;domani&rdquo;, &ldquo;alle 10&rdquo;)</li>
         <li>Per confermare dì <b>sì</b>, per annullare <b>annulla</b>.</li>
         <li>Se il nome è nell&rsquo;elenco più volte, ti faccio scegliere.</li>
+        <li>Se sceglie il cliente sbagliato tocca <b>Altro cliente</b>. <button type="button" class="va-btn" id="va-forget" style="padding:3px 8px;font-size:0.7rem">Dimentica i nomi imparati</button></li>
       </ul>
     </details>
   </div>
@@ -9702,6 +9703,12 @@ updateBell();
   }
   const ALIAS_KEY = 'agentmapVoiceAlias';
   function aliasMap(){ try { return JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch(_){ return {}; } }
+  function forget(key){
+    if(!key) return;
+    const m = aliasMap(); if(m[key] === undefined) return;
+    delete m[key];
+    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(m)); } catch(_){}
+  }
   function learn(key, id){
     if(!key || !id) return;
     const m = aliasMap(); m[key] = id;
@@ -9715,9 +9722,11 @@ updateBell();
       for(let k = n; k >= 1; k--){
         const ws = words.slice(0, k);
         const sk = spokenKeys(ws);
+        const exactNow = clienti.filter(c => sk.some(v => nameInfo(c).keys.includes(v)));
+        if(exactNow.length) return {k, matches: exactNow, heardKey: sk[0]};       // un nome identico vince sempre sui nomi imparati
         const aid = sk.map(x => al[x]).find(Boolean);
         const ac = aid && clienti.find(c => c.id === aid);
-        if(ac) return {k, matches: [ac], heardKey: sk[0]};
+        if(ac) return {k, matches: [ac], heardKey: sk[0], alias: true};
         const full = [], part = [];
         clienti.forEach(c => {
           const ni = nameInfo(c);
@@ -9883,7 +9892,7 @@ updateBell();
       return Object.assign({error: 'Non trovo il cliente' + (cs < toks.length ? ' "' + toks.slice(cs, Math.min(toks.length, cs + 3)).map(t => t.r).join(' ') + '"' : '') + '.', notFound: true, intent,
         heard: toks.slice(cs, cs + hw.length).map(t => t.r).join(' '), heardKey: hw.length ? spokenKeys(hw)[0] : ''}, dayInfo);
     }
-    const out = {intent, matches: found.matches, fuzzy: !!found.fuzzy, heardKey: found.heardKey, heard: toks.slice(cs, cs + found.k).map(t => t.r).join(' ')};
+    const out = {intent, matches: found.matches, fuzzy: !!found.fuzzy, alias: !!found.alias, heardKey: found.heardKey, heard: toks.slice(cs, cs + found.k).map(t => t.r).join(' ')};
     if(withText){
       let rest = toks.slice(textFrom !== null ? textFrom : cs + found.k);
       const lead = textFrom !== null ? LEADX : TEXT_LEAD;
@@ -9915,7 +9924,7 @@ updateBell();
   // ---- esecuzione ----
   const DAYNAME = {lun:'Lunedì', mar:'Martedì', mer:'Mercoledì', gio:'Giovedì', ven:'Venerdì'};
   function describe(a){
-    return describeBase(a) + (a.learn && a.heard ? ' <small style="opacity:.7">(ho capito &laquo;' + esc(a.heard) + '&raquo;)</small>' : '');
+    return describeBase(a) + (a.heard ? ' <small style="opacity:.7">(' + (a.alias ? 'ricordato: ' : 'ho capito ') + '&laquo;' + esc(a.heard) + '&raquo;)</small>' : '');
   }
   function describeBase(a){
     const n = '<b>' + esc(a.client.nome) + '</b>';
@@ -9967,7 +9976,7 @@ updateBell();
     pending = a; state = 'confirm';
     if($('va-auto').checked){ execute(a); return; }
     status('Confermi?');
-    card('<div class="va-txt">' + describe(a) + '</div><div class="va-btns"><button class="va-btn pri" type="button" data-va="ok">Conferma</button><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
+    card('<div class="va-txt">' + describe(a) + '</div><div class="va-btns"><button class="va-btn pri" type="button" data-va="ok">Conferma</button><button class="va-btn" type="button" data-va="other">Altro cliente</button><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
   }
   function askText(r){
     pending = r; state = 'text';
@@ -10144,6 +10153,10 @@ updateBell();
     if(SR){ startListen(); } else status('Il riconoscimento vocale non è disponibile in questo browser: scrivi il comando qui sotto (meglio Chrome o Edge).', true);
   });
   $('va-close').addEventListener('click', closePanel);
+  $('va-forget').addEventListener('click', () => {
+    let n = 0; try { n = Object.keys(aliasMap()).length; localStorage.removeItem(ALIAS_KEY); } catch(_){}
+    status(n ? 'Ho dimenticato ' + n + ' nom' + (n === 1 ? 'e imparato' : 'i imparati') + '.' : 'Non avevo imparato nessun nome.');
+  });
   $('va-mic').addEventListener('click', micToggle);
   $('va-send').addEventListener('click', () => { const i = $('va-text'); const t = i.value; i.value = ''; handle(t, false); });
   $('va-card').addEventListener('input', e => { if(e.target && e.target.id === 'va-find') renderFind(); });
@@ -10153,9 +10166,14 @@ updateBell();
     const k = b.dataset.va;
     if(k === 'ok' && pending){ execute(pending); }
     else if(k === 'no'){ status('Annullato.'); reset(); }
+    else if(k === 'other' && pending){
+      forget(pending.heardKey);
+      const withText = pending.intent === 'nota' || pending.intent === 'promemoria';
+      askFind(Object.assign({}, pending, {notFound: true, client: undefined, learn: false, needText: withText && !pending.text}), '');
+    }
     else if(k === 'pickc' && pending){
       const c = clienti.find(x => x.id === b.dataset.id);
-      if(c){ const withText = pending.intent === 'nota' || pending.intent === 'promemoria'; afterClient(Object.assign({}, pending, {client: c, matches: [c], learn: true, needText: withText, notFound: false, error: undefined})); }
+      if(c){ const withText = pending.intent === 'nota' || pending.intent === 'promemoria'; afterClient(Object.assign({}, pending, {client: c, matches: [c], learn: true, needText: withText && !pending.text, notFound: false, alias: false, fuzzy: false, error: undefined})); }
     }
     else if(k === 'pick' && pending){ const c = pending.matches[parseInt(b.dataset.i, 10)]; choose(pending, c); }
   });
