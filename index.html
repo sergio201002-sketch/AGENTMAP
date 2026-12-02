@@ -9537,7 +9537,6 @@ updateBell();
 .va-body { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .va-status { font-size: 0.8rem; color: var(--text-muted); min-height: 1.2em; }
 .va-status.err { color: var(--red); }
-.va-dbg { font-family: 'JetBrains Mono', monospace; font-size: 0.66rem; color: var(--text-light); min-height: 1em; word-break: break-word; }
 .va-heard { font-size: 0.86rem; font-weight: 700; background: var(--surface2); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; display: none; word-break: break-word; }
 .va-card { border: 1.5px solid var(--accent); border-radius: 10px; padding: 9px 10px; font-size: 0.85rem; display: none; flex-direction: column; gap: 8px; }
 .va-card .va-txt { word-break: break-word; }
@@ -9562,7 +9561,6 @@ updateBell();
   <div class="va-head"><b>Assistente vocale</b><button class="va-x" type="button" id="va-close" aria-label="Chiudi">&times;</button></div>
   <div class="va-body">
     <div class="va-status" id="va-status">Premi il microfono e parla, oppure scrivi qui sotto.</div>
-    <div class="va-dbg" id="va-dbg"></div>
     <div class="va-heard" id="va-heard"></div>
     <div class="va-card" id="va-card"></div>
     <div class="va-row">
@@ -9582,7 +9580,6 @@ updateBell();
         <li><b>Nel giro</b>: &ldquo;metti Rossi nel giro di martedì&rdquo; (anche &ldquo;domani&rdquo;, &ldquo;alle 10&rdquo;)</li>
         <li>Per confermare dì <b>sì</b>, per annullare <b>annulla</b>.</li>
         <li>Se il nome è nell&rsquo;elenco più volte, ti faccio scegliere.</li>
-        <li>Se sceglie il cliente sbagliato tocca <b>Altro cliente</b>. <button type="button" class="va-btn" id="va-forget" style="padding:3px 8px;font-size:0.7rem">Dimentica i nomi imparati</button></li>
       </ul>
     </details>
   </div>
@@ -9609,7 +9606,6 @@ updateBell();
   let rec = null, listening = false, wantConfirmVoice = false;
   const log = [];
 
-  const dbg = t => { const el = $('va-dbg'); if(el) el.textContent = t || ''; };
   const status = (msg, err) => { const el = $('va-status'); el.textContent = msg; el.className = 'va-status' + (err ? ' err' : ''); };
   const heard = t => { const el = $('va-heard'); el.style.display = t ? 'block' : 'none'; el.textContent = t || ''; };
   const card = html => { const el = $('va-card'); el.style.display = html ? 'flex' : 'none'; el.innerHTML = html || ''; };
@@ -9703,12 +9699,6 @@ updateBell();
   }
   const ALIAS_KEY = 'agentmapVoiceAlias';
   function aliasMap(){ try { return JSON.parse(localStorage.getItem(ALIAS_KEY) || '{}') || {}; } catch(_){ return {}; } }
-  function forget(key){
-    if(!key) return;
-    const m = aliasMap(); if(m[key] === undefined) return;
-    delete m[key];
-    try { localStorage.setItem(ALIAS_KEY, JSON.stringify(m)); } catch(_){}
-  }
   function learn(key, id){
     if(!key || !id) return;
     const m = aliasMap(); m[key] = id;
@@ -9722,11 +9712,9 @@ updateBell();
       for(let k = n; k >= 1; k--){
         const ws = words.slice(0, k);
         const sk = spokenKeys(ws);
-        const exactNow = clienti.filter(c => sk.some(v => nameInfo(c).keys.includes(v)));
-        if(exactNow.length) return {k, matches: exactNow, heardKey: sk[0]};       // un nome identico vince sempre sui nomi imparati
         const aid = sk.map(x => al[x]).find(Boolean);
         const ac = aid && clienti.find(c => c.id === aid);
-        if(ac) return {k, matches: [ac], heardKey: sk[0], alias: true};
+        if(ac) return {k, matches: [ac], heardKey: sk[0]};
         const full = [], part = [];
         clienti.forEach(c => {
           const ni = nameInfo(c);
@@ -9892,7 +9880,7 @@ updateBell();
       return Object.assign({error: 'Non trovo il cliente' + (cs < toks.length ? ' "' + toks.slice(cs, Math.min(toks.length, cs + 3)).map(t => t.r).join(' ') + '"' : '') + '.', notFound: true, intent,
         heard: toks.slice(cs, cs + hw.length).map(t => t.r).join(' '), heardKey: hw.length ? spokenKeys(hw)[0] : ''}, dayInfo);
     }
-    const out = {intent, matches: found.matches, fuzzy: !!found.fuzzy, alias: !!found.alias, heardKey: found.heardKey, heard: toks.slice(cs, cs + found.k).map(t => t.r).join(' ')};
+    const out = {intent, matches: found.matches, fuzzy: !!found.fuzzy, heardKey: found.heardKey, heard: toks.slice(cs, cs + found.k).map(t => t.r).join(' ')};
     if(withText){
       let rest = toks.slice(textFrom !== null ? textFrom : cs + found.k);
       const lead = textFrom !== null ? LEADX : TEXT_LEAD;
@@ -9924,7 +9912,7 @@ updateBell();
   // ---- esecuzione ----
   const DAYNAME = {lun:'Lunedì', mar:'Martedì', mer:'Mercoledì', gio:'Giovedì', ven:'Venerdì'};
   function describe(a){
-    return describeBase(a) + (a.heard ? ' <small style="opacity:.7">(' + (a.alias ? 'ricordato: ' : 'ho capito ') + '&laquo;' + esc(a.heard) + '&raquo;)</small>' : '');
+    return describeBase(a) + (a.learn && a.heard ? ' <small style="opacity:.7">(ho capito &laquo;' + esc(a.heard) + '&raquo;)</small>' : '');
   }
   function describeBase(a){
     const n = '<b>' + esc(a.client.nome) + '</b>';
@@ -9976,7 +9964,7 @@ updateBell();
     pending = a; state = 'confirm';
     if($('va-auto').checked){ execute(a); return; }
     status('Confermi?');
-    card('<div class="va-txt">' + describe(a) + '</div><div class="va-btns"><button class="va-btn pri" type="button" data-va="ok">Conferma</button><button class="va-btn" type="button" data-va="other">Altro cliente</button><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
+    card('<div class="va-txt">' + describe(a) + '</div><div class="va-btns"><button class="va-btn pri" type="button" data-va="ok">Conferma</button><button class="va-btn" type="button" data-va="no">Annulla</button></div>');
   }
   function askText(r){
     pending = r; state = 'text';
@@ -10057,7 +10045,7 @@ updateBell();
   }
 
   // ---- riconoscimento vocale: resta acceso finche' non lo spegni, e aspetta le pause prima di interpretare ----
-  let micOn = false, chunks = [], lastInterim = '', timer = null, restarts = 0, gotAudio = false, audioTimer = null;
+  let micOn = false, chunks = [], lastInterim = '', timer = null, restarts = 0;
   function setListening(on){
     listening = on;
     $('va-fab').classList.toggle('listening', on);
@@ -10095,12 +10083,8 @@ updateBell();
   }
   function startListen(){
     if(!SR){ status('Il riconoscimento vocale non è disponibile in questo browser: scrivi il comando qui sotto (meglio Chrome o Edge).', true); return; }
-    micOn = true; restarts = 0; gotAudio = false;
+    micOn = true; restarts = 0;
     if(state === 'idle') status('Ti ascolto…');
-    dbg('Avvio il microfono…');
-    try { if(navigator.brave && navigator.brave.isBrave) navigator.brave.isBrave().then(b => { if(b) status('Brave blocca il riconoscimento vocale: apri il sito con Chrome o Edge.', true); }); } catch(_){}
-    clearTimeout(audioTimer);
-    audioTimer = setTimeout(() => { if(micOn && !gotAudio) status('Non arriva audio dal microfono. Controlla il permesso del microfono (icona a sinistra dell\u2019indirizzo) e che in Windows sia scelto il microfono giusto.', true); }, 7000);
     beginRec();
   }
   function beginRec(){
@@ -10108,29 +10092,23 @@ updateBell();
     try {
       rec = new SR();
       rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 3;
-      rec.onstart = () => { setListening(true); dbg('Microfono acceso: parla pure.'); };
-      rec.onaudiostart = () => { gotAudio = true; dbg('Il browser sente il microfono.'); };
-      rec.onspeechstart = () => { gotAudio = true; dbg('Ti sento parlare…'); };
-      rec.onnomatch = () => dbg('Ho sentito dei suoni ma non delle parole: parla più vicino al microfono.');
+      rec.onstart = () => setListening(true);
       rec.onresult = e => {
-        restarts = 0; gotAudio = true;
+        restarts = 0;
         let fin = '', inter = '', alts = [];
         for(let i = e.resultIndex; i < e.results.length; i++){
           const res = e.results[i], tr = res[0].transcript;
           if(res.isFinal){ fin += ' ' + tr; alts = []; for(let a = 0; a < res.length; a++) alts.push(res[a].transcript.trim()); }
           else inter += ' ' + tr;
         }
-        dbg('Ricevuto dal microfono: \u201c' + (fin + ' ' + inter).trim() + '\u201d');
         onSpeech(fin.trim(), inter.trim(), alts);
       };
       rec.onerror = e => {
         const fatal = {'not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'service-not-allowed': 'Microfono bloccato: consenti l\u2019accesso al microfono nelle impostazioni del browser.', 'audio-capture': 'Non trovo nessun microfono.', 'network': 'Serve la connessione a internet per il riconoscimento vocale.'};
-        dbg('Errore del microfono: ' + e.error + (e.message ? ' (' + e.message + ')' : ''));
         if(fatal[e.error]){ micOn = false; status(fatal[e.error], true); }
       };
       rec.onend = () => {
         listening = false;
-        dbg('Microfono fermato dal browser' + (micOn ? ', lo riaccendo…' : '.'));
         if(micOn && $('va-panel').classList.contains('open') && restarts < 40){ restarts++; setTimeout(beginRec, 200); }
         else { micOn = false; setListening(false); }
       };
@@ -10138,7 +10116,7 @@ updateBell();
     } catch(err){ micOn = false; setListening(false); status('Non riesco ad avviare il microfono: ' + err.message, true); }
   }
   function stopListen(){
-    micOn = false; clearTimeout(timer); clearTimeout(audioTimer); timer = null; chunks = []; lastInterim = '';
+    micOn = false; clearTimeout(timer); timer = null; chunks = []; lastInterim = '';
     try { if(rec) rec.abort(); } catch(_){}
     setListening(false);
   }
@@ -10153,10 +10131,6 @@ updateBell();
     if(SR){ startListen(); } else status('Il riconoscimento vocale non è disponibile in questo browser: scrivi il comando qui sotto (meglio Chrome o Edge).', true);
   });
   $('va-close').addEventListener('click', closePanel);
-  $('va-forget').addEventListener('click', () => {
-    let n = 0; try { n = Object.keys(aliasMap()).length; localStorage.removeItem(ALIAS_KEY); } catch(_){}
-    status(n ? 'Ho dimenticato ' + n + ' nom' + (n === 1 ? 'e imparato' : 'i imparati') + '.' : 'Non avevo imparato nessun nome.');
-  });
   $('va-mic').addEventListener('click', micToggle);
   $('va-send').addEventListener('click', () => { const i = $('va-text'); const t = i.value; i.value = ''; handle(t, false); });
   $('va-card').addEventListener('input', e => { if(e.target && e.target.id === 'va-find') renderFind(); });
@@ -10166,14 +10140,9 @@ updateBell();
     const k = b.dataset.va;
     if(k === 'ok' && pending){ execute(pending); }
     else if(k === 'no'){ status('Annullato.'); reset(); }
-    else if(k === 'other' && pending){
-      forget(pending.heardKey);
-      const withText = pending.intent === 'nota' || pending.intent === 'promemoria';
-      askFind(Object.assign({}, pending, {notFound: true, client: undefined, learn: false, needText: withText && !pending.text}), '');
-    }
     else if(k === 'pickc' && pending){
       const c = clienti.find(x => x.id === b.dataset.id);
-      if(c){ const withText = pending.intent === 'nota' || pending.intent === 'promemoria'; afterClient(Object.assign({}, pending, {client: c, matches: [c], learn: true, needText: withText && !pending.text, notFound: false, alias: false, fuzzy: false, error: undefined})); }
+      if(c){ const withText = pending.intent === 'nota' || pending.intent === 'promemoria'; afterClient(Object.assign({}, pending, {client: c, matches: [c], learn: true, needText: withText, notFound: false, error: undefined})); }
     }
     else if(k === 'pick' && pending){ const c = pending.matches[parseInt(b.dataset.i, 10)]; choose(pending, c); }
   });
